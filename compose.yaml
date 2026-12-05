@@ -1,0 +1,18 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "18310:8000"
+    environment:
+      EXHIBIT_RANK_HOST: "0.0.0.0"
+      EXHIBIT_RANK_PORT: "8000"
+      EXHIBIT_RANK_DB_PATH: "/app/runtime/exhibit_feed_rank.db"
+      EXHIBIT_RANK_POLICY_CONFIG: "/app/configs/museum_rerank_policy.json"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

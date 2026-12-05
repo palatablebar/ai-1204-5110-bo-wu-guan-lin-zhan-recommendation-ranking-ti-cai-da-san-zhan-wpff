@@ -1,0 +1,37 @@
+{
+  "policy_id": "museum-main-hall-default",
+  "total_slots": 8,
+  "window_size": 3,
+  "max_per_theme_in_window": 1,
+  "hall_caps": {
+    "hall_east_01": 180,
+    "hall_east_02": 140,
+    "hall_west_01": 160,
+    "hall_west_02": 120,
+    "hall_south_digital": 220,
+    "hall_north_annex": 95
+  },
+  "theme_weights": {
+    "calligraphy": 0.30,
+    "bronze": 0.25,
+    "ceramic": 0.25,
+    "digital_art": 0.20
+  },
+  "ctr_model": {
+    "temperature": 1.35,
+    "min_confidence": 0.56,
+    "max_normalized_entropy": 0.96,
+    "fallback_prior": 0.14
+  },
+  "temporal_curve": {
+    "closing_half_life_days": 5.0,
+    "closing_max_boost": 0.28,
+    "urgent_horizon_days": 14.0,
+    "cold_start_window_days": 7.0,
+    "cold_start_impression_floor": 1500,
+    "cold_start_max_boost": 0.18,
+    "min_cold_start_slots": 1
+  },
+  "updated_by": "chief_curator_init",
+  "reason": "initial museum exhibition quota policy"
+}

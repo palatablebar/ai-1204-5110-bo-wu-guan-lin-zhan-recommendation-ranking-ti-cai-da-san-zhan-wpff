@@ -1,0 +1,17 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "exhibit-feed-rank"
+version = "0.1.0"
+description = "Museum temporary exhibition fine ranking, crowd cap arbitration, theme window mixing, and closing countdown scheduling engine"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+exhibit-feed-rank = "exhibit_feed_rank.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

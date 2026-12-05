@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Sequence
 
 from .contracts import (
@@ -20,6 +21,16 @@ class GalleryFeaturePackService:
 
     @staticmethod
     def parse_visitor(raw: dict[str, Any]) -> VisitorContext:
+        def _optional_float(key: str) -> float | None:
+            value = raw.get(key)
+            if value is None:
+                return None
+            try:
+                numeric = float(value)
+            except (TypeError, ValueError):
+                return None
+            return numeric if math.isfinite(numeric) else None
+
         return VisitorContext(
             visitor_id=str(raw.get("visitor_id") or "anonymous_visitor"),
             preferred_themes=tuple(str(t) for t in raw.get("preferred_themes") or ()),
@@ -30,6 +41,8 @@ class GalleryFeaturePackService:
             is_member=bool(raw.get("is_member", False)),
             visit_hour=int(raw.get("visit_hour", 11)),
             party_size=max(1, int(raw.get("party_size", 1))),
+            gate_entry_hour=_optional_float("gate_entry_hour"),
+            gallery_close_hour=_optional_float("gallery_close_hour"),
         )
 
     @staticmethod

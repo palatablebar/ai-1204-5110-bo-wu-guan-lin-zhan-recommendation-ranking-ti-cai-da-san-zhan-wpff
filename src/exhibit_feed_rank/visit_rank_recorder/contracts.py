@@ -55,6 +55,7 @@ class RecordedScheduleLedger:
     reconciliation: ReconciliationReport
     exported_path: str | None
     ranked_items: tuple[dict[str, Any], ...]
+    fatigue_guard: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -65,4 +66,5 @@ class RecordedScheduleLedger:
             "exported_path": self.exported_path,
             "reconciliation": self.reconciliation.to_dict(),
             "ranked_items": list(self.ranked_items),
+            "fatigue_guard": self.fatigue_guard,
         }

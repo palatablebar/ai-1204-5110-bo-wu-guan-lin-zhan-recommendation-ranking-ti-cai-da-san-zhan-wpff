@@ -32,6 +32,15 @@
     "cold_start_max_boost": 0.18,
     "min_cold_start_slots": 1
   },
+  "fatigue_guard": {
+    "fatigue_half_life_positions": 1.5,
+    "fatigue_max_penalty": 0.35,
+    "blockbuster_urgent_days": 7.0,
+    "blockbuster_tier_threshold": 1,
+    "default_dwell_minutes": 30.0,
+    "default_walk_minutes": 12.0,
+    "default_remaining_open_minutes": 240.0
+  },
   "updated_by": "chief_curator_init",
   "reason": "initial museum exhibition quota policy"
 }

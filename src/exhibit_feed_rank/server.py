@@ -28,7 +28,7 @@ ROUTE_CATALOG: list[dict[str, str]] = [
     {"method": "POST", "path": "/api/features/pack", "module": "M1", "summary": "Pack visitor and exhibit features with empty safety"},
     {"method": "POST", "path": "/api/ctr/score", "module": "M2", "summary": "Score booking CTR with temperature scaling and abstention"},
     {"method": "POST", "path": "/api/crowd/arbitrate", "module": "M3", "summary": "Run live hall crowd cap and multi-rule priority arbitration"},
-    {"method": "POST", "path": "/api/rerank", "module": "M1-M7", "summary": "Execute full ranking pipeline and persist WAL ledger"},
+    {"method": "POST", "path": "/api/rerank", "module": "M1-M8", "summary": "Execute full ranking pipeline with fatigue/closing-time guard and persist WAL ledger"},
     {"method": "GET", "path": "/api/ledgers", "module": "M7", "summary": "List recent reconciled exhibition ranking ledgers"},
     {"method": "GET", "path": "/api/ledgers/<batch_id>", "module": "M7", "summary": "Fetch a single persisted schedule ledger by batch_id"},
 ]

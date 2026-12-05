@@ -277,6 +277,236 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertEqual(result["feature_pack"]["empty_reason"], "no_candidates_supplied")
         self.assertTrue(result["reconciliation"]["all_passed"])
 
+    def test_fatigue_guard_regular_revisit_decay_and_blockbuster_exemption_e2e(self) -> None:
+        """M8 end-to-end: a just-seen regular exhibit is fatigued while an imminent-closing
+        blockbuster stays fatigue-exempt, and the ledger reconciles all seven invariants."""
+        pipeline = MuseumRankPipeline(db_path=self.db_path, policy_config_path=self.policy_path)
+        payload = {
+            "visitor": {
+                "visitor_id": "vis_fatigue_e2e",
+                "preferred_themes": ["bronze"],
+                "recent_exhibit_ids": ["exh_seen_regular", "exh_seen_blockbuster"],
+                "recent_theme_history": ["ceramic", "bronze"],
+                "recent_dwell_minutes": [30.0, 40.0],
+                "max_walk_minutes": 20.0,
+                "is_member": True,
+                "visit_hour": 15,
+                "gate_entry_hour": 15.5,
+                "gallery_close_hour": 17.0,
+                "party_size": 1,
+            },
+            "candidates": [
+                {
+                    # Just-seen regular exhibit: high M5 score but must absorb fatigue.
+                    "exhibit_id": "exh_seen_regular",
+                    "title": "刚看过的常规陶瓷展",
+                    "theme": "ceramic",
+                    "hall_id": "hall_east_02",
+                    "recall_channel": "editorial",
+                    "channel_raw_score": 95.0,
+                    "historical_ctr": 0.30,
+                    "booking_rate": 0.50,
+                    "avg_dwell_minutes": 30.0,
+                    "walk_minutes_from_gate": 5.0,
+                    "days_to_close": 30.0,
+                    "days_since_open": 20.0,
+                    "daily_impressions": 4000,
+                    "hall_live_visitors": 40,
+                    "hall_capacity": 140,
+                    "curator_priority_tier": 0,
+                },
+                {
+                    # Just-seen imminent-closing blockbuster: fatigue-exempt, keeps front rank.
+                    "exhibit_id": "exh_seen_blockbuster",
+                    "title": "临闭重磅青铜二刷展",
+                    "theme": "bronze",
+                    "hall_id": "hall_west_01",
+                    "recall_channel": "closing_alert",
+                    "channel_raw_score": 800.0,
+                    "historical_ctr": 0.28,
+                    "booking_rate": 0.46,
+                    "avg_dwell_minutes": 35.0,
+                    "walk_minutes_from_gate": 8.0,
+                    "days_to_close": 3.0,
+                    "days_since_open": 40.0,
+                    "daily_impressions": 5200,
+                    "hall_live_visitors": 60,
+                    "hall_capacity": 160,
+                    "curator_priority_tier": 2,
+                    "requires_timed_entry": True,
+                },
+                {
+                    "exhibit_id": "exh_fresh_digital",
+                    "title": "新鲜数字艺术展",
+                    "theme": "digital_art",
+                    "hall_id": "hall_south_digital",
+                    "recall_channel": "collaborative",
+                    "channel_raw_score": 0.6,
+                    "historical_ctr": 0.18,
+                    "booking_rate": 0.30,
+                    "avg_dwell_minutes": 28.0,
+                    "walk_minutes_from_gate": 9.0,
+                    "days_to_close": 26.0,
+                    "days_since_open": 5.0,
+                    "daily_impressions": 700,
+                    "hall_live_visitors": 70,
+                    "hall_capacity": 220,
+                    "curator_priority_tier": 0,
+                },
+            ],
+        }
+        result = pipeline.run_rerank(payload)
+        guard = result["fatigue_guard"]
+        by_id = {item["exhibit_id"]: item for item in guard["ranked_items"]}
+
+        self.assertIn("exh_seen_regular", guard["fatigued_ids"])
+        self.assertGreater(by_id["exh_seen_regular"]["fatigue_penalty"], 0.0)
+        self.assertIn("exh_seen_blockbuster", guard["exempt_blockbuster_ids"])
+        self.assertEqual(by_id["exh_seen_blockbuster"]["fatigue_penalty"], 0.0)
+        self.assertTrue(by_id["exh_seen_blockbuster"]["is_closing_blockbuster"])
+
+        check_names = [c["name"] for c in result["reconciliation"]["checks"]]
+        self.assertIn("closing_time_feasibility_boundary", check_names)
+        self.assertTrue(result["reconciliation"]["all_passed"])
+
+        # The persisted ledger mirrors the M8-guarded ordering and stores the guard summary.
+        ledger = pipeline.recorder_service.fetch_ledger(result["batch_id"])
+        self.assertIsNotNone(ledger)
+        self.assertEqual(
+            [row["exhibit_id"] for row in ledger.ranked_items],
+            [item["exhibit_id"] for item in guard["ranked_items"]],
+        )
+        self.assertIsNotNone(ledger.fatigue_guard)
+        self.assertTrue(ledger.reconciliation.all_passed)
+
+    def test_fatigue_guard_overtime_exhibit_sinks_below_feasible_e2e(self) -> None:
+        """M8 end-to-end: dwell+walk beyond remaining open minutes sinks the exhibit behind
+        every feasible one, even when it has the strongest raw schedule score."""
+        pipeline = MuseumRankPipeline(db_path=self.db_path, policy_config_path=self.policy_path)
+        payload = {
+            "visitor": {
+                "visitor_id": "vis_closing_rush",
+                "preferred_themes": [],
+                "recent_theme_history": [],
+                "recent_dwell_minutes": [],
+                "max_walk_minutes": 30.0,
+                "is_member": False,
+                "visit_hour": 16,
+                # Only 60 minutes remain before closure.
+                "gate_entry_hour": 16.0,
+                "gallery_close_hour": 17.0,
+                "party_size": 1,
+            },
+            "candidates": [
+                {
+                    # 45 + 40 = 85 > 60 remaining -> infeasible, top raw score cannot save it.
+                    "exhibit_id": "exh_long_overtime",
+                    "title": "闭馆前长耗时重磅展",
+                    "theme": "bronze",
+                    "hall_id": "hall_west_01",
+                    "recall_channel": "closing_alert",
+                    "channel_raw_score": 950.0,
+                    "historical_ctr": 0.32,
+                    "booking_rate": 0.52,
+                    "avg_dwell_minutes": 45.0,
+                    "walk_minutes_from_gate": 40.0,
+                    "days_to_close": 2.0,
+                    "days_since_open": 30.0,
+                    "daily_impressions": 5000,
+                    "hall_live_visitors": 50,
+                    "hall_capacity": 160,
+                    "curator_priority_tier": 2,
+                    "requires_timed_entry": True,
+                },
+                {
+                    # 20 + 10 = 30 <= 60 -> feasible.
+                    "exhibit_id": "exh_quick_feasible",
+                    "title": "半小时可看完的陶瓷展",
+                    "theme": "ceramic",
+                    "hall_id": "hall_east_02",
+                    "recall_channel": "editorial",
+                    "channel_raw_score": 60.0,
+                    "historical_ctr": 0.16,
+                    "booking_rate": 0.28,
+                    "avg_dwell_minutes": 20.0,
+                    "walk_minutes_from_gate": 10.0,
+                    "days_to_close": 20.0,
+                    "days_since_open": 12.0,
+                    "daily_impressions": 2200,
+                    "hall_live_visitors": 60,
+                    "hall_capacity": 140,
+                    "curator_priority_tier": 0,
+                },
+            ],
+        }
+        result = pipeline.run_rerank(payload)
+        guard = result["fatigue_guard"]
+        ordered_ids = [item["exhibit_id"] for item in guard["ranked_items"]]
+        self.assertEqual(guard["infeasible_ids"], ["exh_long_overtime"])
+        self.assertEqual(guard["feasibility_boundary_index"], 1)
+        self.assertEqual(ordered_ids[0], "exh_quick_feasible")
+        self.assertEqual(ordered_ids[-1], "exh_long_overtime")
+        self.assertTrue(result["reconciliation"]["all_passed"])
+
+    def test_policy_weight_switch_recomputes_rank_and_ledger_but_failed_switch_keeps_old(self) -> None:
+        """Requirement: after curator weight updates, ranking and ledger recompute on the new
+        version; a failed (stale-version) switch leaves the old policy version and ledger intact."""
+        pipeline = MuseumRankPipeline(db_path=self.db_path, policy_config_path=self.policy_path)
+        normal_payload = json.loads(default_sample_path("exhibit_candidates_normal.json").read_text(encoding="utf-8"))
+
+        run_v1 = pipeline.run_rerank(normal_payload)
+        v1_batch = run_v1["batch_id"]
+        self.assertEqual(run_v1["policy_version"], 1)
+        ledger_v1 = pipeline.recorder_service.fetch_ledger(v1_batch)
+        self.assertIsNotNone(ledger_v1)
+        self.assertEqual(ledger_v1.policy_version, 1)
+
+        # Successful weight switch v1 -> v2: the next ranking and its ledger recompute at v2.
+        update_res = pipeline.quota_service.update_policy_optimistic(
+            QuotaUpdateRequest(
+                policy_id=pipeline.quota_service.policy_id,
+                expected_version=1,
+                theme_weights={"calligraphy": 0.10, "bronze": 0.40, "ceramic": 0.30, "digital_art": 0.20},
+                updated_by="chief_curator",
+                reason="shift weight toward bronze",
+            )
+        )
+        self.assertEqual(update_res.policy.version, 2)
+
+        run_v2 = pipeline.run_rerank(normal_payload)
+        self.assertEqual(run_v2["policy_version"], 2)
+        self.assertEqual(run_v2["fatigue_guard"]["policy_version"], 2)
+        ledger_v2 = pipeline.recorder_service.fetch_ledger(run_v2["batch_id"])
+        self.assertEqual(ledger_v2.policy_version, 2)
+        # Every M8 row and reconciliation lineage carries the new version.
+        self.assertTrue(all(row["policy_version"] == 2 for row in ledger_v2.ranked_items))
+        self.assertTrue(run_v2["reconciliation"]["all_passed"])
+
+        # Failed (stale) switch: QuotaVersionConflictError, active policy stays at v2.
+        with self.assertRaises(QuotaVersionConflictError):
+            pipeline.quota_service.update_policy_optimistic(
+                QuotaUpdateRequest(
+                    policy_id=pipeline.quota_service.policy_id,
+                    expected_version=1,
+                    theme_weights={"calligraphy": 0.40, "bronze": 0.20, "ceramic": 0.20, "digital_art": 0.20},
+                )
+            )
+        active = pipeline.quota_service.get_active_policy()
+        self.assertEqual(active.version, 2)
+
+        # Old v1 ledger remains persisted and untouched after the failed switch.
+        old_ledger = pipeline.recorder_service.fetch_ledger(v1_batch)
+        self.assertIsNotNone(old_ledger)
+        self.assertEqual(old_ledger.policy_version, 1)
+        self.assertEqual(
+            [row["exhibit_id"] for row in old_ledger.ranked_items],
+            [row["exhibit_id"] for row in ledger_v1.ranked_items],
+        )
+        # A subsequent ranking still uses the surviving v2 policy (no rollback to v1).
+        run_again = pipeline.run_rerank(normal_payload)
+        self.assertEqual(run_again["policy_version"], 2)
+        self.assertTrue(run_again["reconciliation"]["all_passed"])
+
     def test_cli_update_quota_subcommand_and_conflict_exit_code(self) -> None:
         buf = io.StringIO()
         with redirect_stdout(buf):

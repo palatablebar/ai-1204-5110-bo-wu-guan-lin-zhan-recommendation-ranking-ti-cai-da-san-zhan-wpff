@@ -18,6 +18,7 @@ from exhibit_feed_rank.curator_quota_book.contracts import (
     GalleryQuotaPolicy,
     ThemeSlotAllocation,
 )
+from exhibit_feed_rank.revisit_fatigue_guard.contracts import RevisitFatigueGuardResult
 
 from .contracts import (
     InvariantCheckItem,
@@ -39,6 +40,7 @@ class VisitRankReconciler:
         schedule: ClosingScheduleResult,
         policy: GalleryQuotaPolicy,
         slot_allocation: ThemeSlotAllocation,
+        guard_result: RevisitFatigueGuardResult | None = None,
     ) -> ReconciliationReport:
         items = schedule.ranked_items
         actual_counts: dict[str, int] = {}
@@ -130,6 +132,46 @@ class VisitRankReconciler:
             )
         )
 
+        # 7. M8 closing-time feasibility boundary: every feasible exhibit outranks every
+        #    over-time exhibit, and the M8 lineage shares the active policy version.
+        if guard_result is None:
+            checks.append(
+                InvariantCheckItem(
+                    name="closing_time_feasibility_boundary",
+                    passed=True,
+                    detail="fatigue guard not enabled; feasibility check skipped",
+                )
+            )
+        else:
+            guard_items = list(guard_result.ranked_items)
+            feasibility_flags = [g.is_time_feasible for g in guard_items]
+            first_infeasible = next(
+                (idx for idx, flag in enumerate(feasibility_flags) if not flag),
+                None,
+            )
+            boundary_ok = (
+                guard_result.policy_version == policy.version
+                and all(flag for flag in feasibility_flags[: first_infeasible or 0])
+                and (
+                    first_infeasible is None
+                    or not any(feasibility_flags[first_infeasible:])
+                )
+            )
+            # Guard output must cover exactly the same unique exhibit set as the schedule.
+            same_lineage = {g.exhibit_id for g in guard_items} == {it.exhibit_id for it in items}
+            checks.append(
+                InvariantCheckItem(
+                    name="closing_time_feasibility_boundary",
+                    passed=boundary_ok and same_lineage,
+                    detail=(
+                        f"feasible={guard_result.feasible_count}, "
+                        f"infeasible={guard_result.infeasible_count}, "
+                        f"boundary_index={guard_result.feasibility_boundary_index}, "
+                        f"lineage_match={same_lineage}"
+                    ),
+                )
+            )
+
         all_passed = all(c.passed for c in checks)
         return ReconciliationReport(
             batch_id=batch_id,
@@ -151,6 +193,7 @@ class VisitRankReconciler:
         slot_allocation: ThemeSlotAllocation,
         export_path: str | Path | None = None,
         batch_id: str | None = None,
+        guard_result: RevisitFatigueGuardResult | None = None,
     ) -> RecordedScheduleLedger:
         resolved_batch_id = batch_id or f"rank_{uuid.uuid4().hex[:12]}"
         created_at = utc_now_iso()
@@ -160,8 +203,25 @@ class VisitRankReconciler:
             schedule=schedule,
             policy=policy,
             slot_allocation=slot_allocation,
+            guard_result=guard_result,
         )
-        serialized_items = tuple(item.to_dict() for item in schedule.ranked_items)
+        if guard_result is not None:
+            # The ledger's canonical order is the M8 fatigue/feasibility-guarded final rank.
+            serialized_items = tuple(item.to_dict() for item in guard_result.ranked_items)
+            guard_payload: dict[str, Any] | None = {
+                "remaining_open_minutes": round(guard_result.remaining_open_minutes, 2),
+                "feasible_count": guard_result.feasible_count,
+                "infeasible_count": guard_result.infeasible_count,
+                "fatigued_ids": list(guard_result.fatigued_ids),
+                "exempt_blockbuster_ids": list(guard_result.exempt_blockbuster_ids),
+                "infeasible_ids": list(guard_result.infeasible_ids),
+                "feasibility_boundary_index": guard_result.feasibility_boundary_index,
+                "window_preserved": guard_result.window_preserved,
+                "config": guard_result.config.to_dict(),
+            }
+        else:
+            serialized_items = tuple(item.to_dict() for item in schedule.ranked_items)
+            guard_payload = None
 
         exported_str: str | None = None
         if export_path is not None:
@@ -171,6 +231,7 @@ class VisitRankReconciler:
                 "policy_version": policy.version,
                 "created_at": created_at,
                 "reconciliation": report.to_dict(),
+                "fatigue_guard": guard_payload,
                 "ranked_items": list(serialized_items),
             }
             written = write_json_atomic(export_path, payload)
@@ -205,6 +266,7 @@ class VisitRankReconciler:
             reconciliation=report,
             exported_path=exported_str,
             ranked_items=serialized_items,
+            fatigue_guard=guard_payload,
         )
 
     def _row_to_ledger(self, row: Any) -> RecordedScheduleLedger:
@@ -229,6 +291,15 @@ class VisitRankReconciler:
             checks=checks,
             all_passed=bool(report_dict["all_passed"]),
         )
+        guard_check = next(
+            (c for c in checks if c.name == "closing_time_feasibility_boundary"),
+            None,
+        )
+        fatigue_guard = (
+            None
+            if guard_check is None or guard_check.detail.startswith("fatigue guard not enabled")
+            else {"boundary_check": guard_check.to_dict()}
+        )
         return RecordedScheduleLedger(
             batch_id=str(row["batch_id"]),
             visitor_id=str(row["visitor_id"]),
@@ -237,6 +308,7 @@ class VisitRankReconciler:
             reconciliation=reconciliation,
             exported_path=row["exported_path"],
             ranked_items=tuple(items_list),
+            fatigue_guard=fatigue_guard,
         )
 
     def get_ledger(self, batch_id: str) -> RecordedScheduleLedger | None:

@@ -22,6 +22,7 @@ from exhibit_feed_rank.curator_quota_book.contracts import (
 )
 from exhibit_feed_rank.curator_quota_book.service import CuratorQuotaBookService
 from exhibit_feed_rank.gallery_feature_pack.service import GalleryFeaturePackService
+from exhibit_feed_rank.revisit_fatigue_guard.service import RevisitFatigueGuardService
 from exhibit_feed_rank.theme_window_mixer.service import ThemeWindowMixerService
 from exhibit_feed_rank.visit_rank_recorder.service import VisitRankRecorderService
 
@@ -51,6 +52,7 @@ class MuseumRankPipeline:
         self.arbiter_service = CrowdCapArbiterService()
         self.mixer_service = ThemeWindowMixerService()
         self.decay_service = ClosingDecayBoostService.from_mapping(self.snapshot.temporal_curve)
+        self.fatigue_service = RevisitFatigueGuardService.from_mapping(self.snapshot.fatigue_guard)
         self.recorder_service = VisitRankRecorderService(self.store)
 
     def run_rerank(
@@ -74,12 +76,14 @@ class MuseumRankPipeline:
             slot_allocation=allocation,
         )
         schedule = self.decay_service.apply_temporal_boost(mix_report)
+        guard_result = self.fatigue_service.guard_schedule(schedule, visitor)
         ledger = self.recorder_service.record_and_reconcile(
             visitor_id=visitor.visitor_id,
             schedule_result=schedule,
             policy=policy,
             slot_allocation=allocation,
             export_path=export_path,
+            guard_result=guard_result,
         )
         return {
             "batch_id": ledger.batch_id,
@@ -122,6 +126,7 @@ class MuseumRankPipeline:
                 "channel_stats": [s.to_dict() for s in mix_report.channel_stats],
             },
             "schedule": schedule.to_dict(),
+            "fatigue_guard": guard_result.to_dict(),
             "reconciliation": ledger.reconciliation.to_dict(),
             "exported_path": ledger.exported_path,
         }

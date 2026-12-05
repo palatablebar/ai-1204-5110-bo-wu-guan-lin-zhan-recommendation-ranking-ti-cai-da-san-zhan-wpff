@@ -40,6 +40,8 @@ class VisitorContext:
     is_member: bool = False
     visit_hour: int = 11
     party_size: int = 1
+    gate_entry_hour: float | None = None
+    gallery_close_hour: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -52,6 +54,8 @@ class VisitorContext:
             "is_member": self.is_member,
             "visit_hour": self.visit_hour,
             "party_size": self.party_size,
+            "gate_entry_hour": self.gate_entry_hour,
+            "gallery_close_hour": self.gallery_close_hour,
         }
 
 

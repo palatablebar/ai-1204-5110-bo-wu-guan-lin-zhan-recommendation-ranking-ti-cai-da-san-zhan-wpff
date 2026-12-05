@@ -10,6 +10,7 @@ from exhibit_feed_rank.curator_quota_book.contracts import (
     GalleryQuotaPolicy,
     ThemeSlotAllocation,
 )
+from exhibit_feed_rank.revisit_fatigue_guard.contracts import RevisitFatigueGuardResult
 
 from .contracts import ReconciliationReport, RecordedScheduleLedger
 from .recorder import VisitRankReconciler
@@ -29,6 +30,7 @@ class VisitRankRecorderService:
         slot_allocation: ThemeSlotAllocation,
         export_path: str | Path | None = None,
         batch_id: str | None = None,
+        guard_result: RevisitFatigueGuardResult | None = None,
     ) -> RecordedScheduleLedger:
         return self._reconciler.record(
             visitor_id=visitor_id,
@@ -37,6 +39,7 @@ class VisitRankRecorderService:
             slot_allocation=slot_allocation,
             export_path=export_path,
             batch_id=batch_id,
+            guard_result=guard_result,
         )
 
     def preview_reconciliation(
@@ -46,6 +49,7 @@ class VisitRankRecorderService:
         schedule_result: ClosingScheduleResult,
         policy: GalleryQuotaPolicy,
         slot_allocation: ThemeSlotAllocation,
+        guard_result: RevisitFatigueGuardResult | None = None,
     ) -> ReconciliationReport:
         return self._reconciler.reconcile(
             batch_id=batch_id,
@@ -53,6 +57,7 @@ class VisitRankRecorderService:
             schedule=schedule_result,
             policy=policy,
             slot_allocation=slot_allocation,
+            guard_result=guard_result,
         )
 
     def fetch_ledger(self, batch_id: str) -> RecordedScheduleLedger | None:
